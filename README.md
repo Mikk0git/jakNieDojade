@@ -2,6 +2,8 @@
 
 Serverless MPK Wrocław departure board running on an ESP8266 and a MAX7219 LED matrix (128×8). The board UI and LED display operate in Polish.
 
+![Wrocław](https://static2.klipy.com/ii/806058dc2bb1252215f5013346b7dd2c/2a/97/jbozdRFdvzkvTPG2a.gif)
+
 ## How it works
 
 ```
