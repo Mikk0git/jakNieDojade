@@ -25,5 +25,5 @@ OtwartyWroclaw_rozklad_jazdy_GTFS_*/
 # Secrets
 secrets.h
 
-# Wynik tools/build_data.py
+# Output of tools/build_data.py
 public/

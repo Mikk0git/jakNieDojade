@@ -1,37 +1,37 @@
 # jakNieDojade
 
-Tablica odjazdów MPK Wrocław na ESP8266 i matrycy LED MAX7219 (128×8). Nie potrzebuje własnego serwera.
+Serverless MPK Wrocław departure board running on an ESP8266 and a MAX7219 LED matrix (128×8). The board UI and LED display operate in Polish.
 
-## Jak to działa
+## How it works
 
 ```
-GitHub Actions (co noc)                  ESP8266
-  tools/build_data.py                      ├─ pobiera plik(i) wybranych słupków (raz na dobę, cache w LittleFS)
-  GTFS Otwarty Wrocław ──► GitHub Pages ──►├─ czas z NTP, liczy kalendarz i najbliższe odjazdy
-  (stops.json, s/<słupek>.txt)             ├─ co ~20 s pobiera pozycje GPS z mpk.wroc.pl i liczy opóźnienia
-                                           └─ strona konfiguracji: http://tablica.local
+GitHub Actions (nightly)                 ESP8266
+  tools/build_data.py                      ├─ downloads selected stop files daily (cached in LittleFS)
+  Open Data Wrocław GTFS ─► GitHub Pages ─►├─ syncs clock via NTP, evaluates calendar & upcoming departures
+  (stops.json, s/<stop>.txt)               ├─ polls live GPS from mpk.wroc.pl every ~20 s to estimate delays
+                                           └─ built-in web UI: http://tablica.local
 ```
 
-- `tools/build_data.py` wycina z GTFS (68 MB) mały plik dla każdego słupka (~5–50 KB): odjazdy, kalendarz i geometrię kilkunastu przystanków przed słupkiem (do dopasowania GPS).
-- `.github/workflows/dane.yml` uruchamia skrypt co noc i publikuje wynik na GitHub Pages.
-- `esp8266/esp/` to firmware tablicy.
+- `tools/build_data.py` extracts a compact file for each stop post (~5–50 KB) from the full GTFS archive (~68 MB): departures, calendar rules, and coordinates of preceding stops for GPS matching.
+- `.github/workflows/build-data.yml` runs the builder nightly and publishes the output to GitHub Pages.
+- `esp8266/esp/` contains the ESP8266 firmware.
 
-## Uruchomienie
+## Setup
 
-1. **GitHub Pages:** Settings → Pages → Source: **GitHub Actions**. Potem Actions → „Dane rozkladu” → Run workflow.
-   Dane będą pod `https://mikk0git.github.io/jakNieDojade/`.
+1. **GitHub Pages:** in repository **Settings → Pages**, set **Source** to **GitHub Actions**. Then run the **Build schedule data** workflow in the **Actions** tab (or push to `main`).
+   Data is served from `https://mikk0git.github.io/jakNieDojade/`.
 2. **ESP8266:**
-   - skopiuj `esp8266/esp/secrets.h.example` do `secrets.h` i wpisz WiFi;
-   - Arduino IDE: płytka ESP8266, *Flash Size*: **4MB (FS:2MB OTA:~1019KB)**;
-   - biblioteki: **ArduinoJson 7**, **MD_MAX72XX**;
-   - wgraj szkic `esp8266/esp/esp.ino`.
-3. **Wybór przystanku:** tablica pokaże swój adres IP. Otwórz go (albo `http://tablica.local`), wyszukaj przystanek, wybierz 1–4 słupki (kierunki), opcjonalnie filtr linii, i zapisz.
+   - copy `esp8266/esp/secrets.h.example` to `secrets.h` and fill in your Wi-Fi credentials and OTA password;
+   - in Arduino IDE: select your ESP8266 board and set **Flash Size** to **4MB (FS:2MB OTA:~1019KB)**;
+   - install libraries: **ArduinoJson 7** and **MD_MAX72XX**;
+   - upload `esp8266/esp/esp.ino`.
+3. **Selecting stops:** on first boot, the board displays its IP address. Open it (or `http://tablica.local`), search for a stop, pick 1–8 stop posts (directions), optionally filter by line numbers, and save.
 
-## Lokalnie
+## Running the data builder locally
 
 ```sh
-python3 tools/build_data.py                # pobiera aktualny GTFS
-python3 tools/build_data.py --zip GTFS.zip # z pliku
+python3 tools/build_data.py                # downloads latest GTFS from Open Data Wrocław
+python3 tools/build_data.py --zip GTFS.zip # builds from a local zip file
 ```
 
-Oznaczenia na tablicy: `5 min` – czas z GPS, `~5 min` – z rozkładu.
+Display notation: `5 min` = live GPS estimate, `~5 min` = scheduled time.

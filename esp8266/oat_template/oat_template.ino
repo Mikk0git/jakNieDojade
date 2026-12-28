@@ -13,12 +13,11 @@ void setup() {
   while (WiFi.status() != WL_CONNECTED) delay(500);
   Serial.println(WiFi.localIP());
 
-  ArduinoOTA.setHostname("moj-esp");
-  ArduinoOTA.setPassword("ustaw-haslo");
+  ArduinoOTA.setHostname("my-esp");
+  ArduinoOTA.setPassword("set-password");
   ArduinoOTA.begin();
 }
 
 void loop() {
   ArduinoOTA.handle();
-
 }

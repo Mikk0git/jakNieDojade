@@ -1,11 +1,11 @@
-// Tablica odjazdow MPK Wroclaw na ESP8266 - bez wlasnego serwera.
-//  - rozklad: pliki z GitHub Pages (tools/build_data.py), cache w LittleFS
-//  - czas: NTP
-//  - opoznienia: pozycje GPS z mpk.wroc.pl, dopasowanie liczone na ESP
-//  - wybor przystanku: http://tablica.local (albo IP pokazywane na tablicy)
+// MPK Wroclaw departure board on ESP8266 - serverless.
+//  - schedule: pre-built stop files from GitHub Pages (tools/build_data.py), cached in LittleFS
+//  - clock: NTP
+//  - live delays: GPS positions from mpk.wroc.pl, matched on ESP
+//  - configuration UI (Polish): http://tablica.local (or IP shown on the board)
 //
 // Arduino IDE: Flash Size "4MB (FS:2MB OTA:~1019KB)"
-// Biblioteki: ArduinoJson 7, MD_MAX72XX
+// Libraries: ArduinoJson 7, MD_MAX72XX
 
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
@@ -19,46 +19,46 @@
 #include <SPI.h>
 #include <time.h>
 
-#include "secrets.h"   // ssid, pass, OTA_HASLO (gitignored)
-#include "tablica.h"
+#include "secrets.h"   // ssid, pass, OTA_PASSWORD (gitignored)
+#include "board.h"
 
 #define HARDWARE_TYPE MD_MAX72XX::FC16_HW
-#define MAX_DEVICES 16   // 4 moduly 32x8
-#define DIN_PIN D8
-#define CS_PIN  D7
-#define CLK_PIN D6
+#define MAX_DEVICES   16   // four 32x8 MAX7219 modules
+#define DIN_PIN       D8
+#define CS_PIN        D7
+#define CLK_PIN       D6
 
-#define SZER      128    // szerokosc ekranu w pikselach
-#define KIER_X    20     // poczatek pola kierunku
-#define KIER_SZER 70     // szerokosc pola kierunku
-#define POSTOJ    2500   // ile ms stoi uciety napis przed przewijaniem
-#define KONIEC    2000   // ile ms stoi koncowka po przewinieciu
-#define KROK      60     // ms na piksel przewijania
+#define SCREEN_WIDTH  128  // display width in pixels
+#define HEADSIGN_X    20   // start of headsign column
+#define HEADSIGN_W    70   // width of headsign column
+#define PAUSE_START   2500 // ms to pause clipped text before scrolling
+#define PAUSE_END     2000 // ms to pause at the end of scrolling
+#define SCROLL_STEP   60   // ms per scrolled pixel
 
 MD_MAX72XX mx(HARDWARE_TYPE, DIN_PIN, CLK_PIN, CS_PIN, MAX_DEVICES);
-ESP8266WebServer www(80);
+ESP8266WebServer webServer(80);
 
-Konfig cfg;
+Config cfg;
 
-Odjazd lista[MAX_ODJ];
-int ile = 0, akt = 0;
-char komunikat[64] = "";          // niepusty = pokazujemy komunikat zamiast odjazdow
-int przesuniecie = 0, maxPrzes = 0;
-unsigned long ostatni = 0;
-bool odswiezTeraz = false;
+Departure departures[MAX_DEPARTURES];
+int depCount = 0, currentIdx = 0;
+char message[64] = "";            // non-empty = show status/error message instead of departures
+int scrollOffset = 0, maxScroll = 0;
+unsigned long lastStepMs = 0;
+bool refreshNow = false;
 
-Kandydat kand[MAX_KAND];  int ileKand = 0;
-Pojazd poj[MAX_POJ];      int ilePoj = 0;
-Eta eta[MAX_ETA];         int ileEta = 0;
-Usluga uslugi[MAX_USLUG]; int ileUslug = 0;
-Wyjatek wyj[MAX_WYJ];     int ileWyj = 0;
+Candidate candidates[MAX_CANDIDATES]; int candidateCount = 0;
+Vehicle vehicles[MAX_VEHICLES];       int vehicleCount = 0;
+Eta etas[MAX_ETAS];                   int etaCount = 0;
+Service services[MAX_SERVICES];       int serviceCount = 0;
+Exception exceptions[MAX_EXCEPTIONS]; int exceptionCount = 0;
 
-bool trzebaPobrac = true;
-time_t nastepnePobranie = 0;
-time_t ostatniGps = 0, gpsOk = 0;
-int mfln = -1;                    // czy mpk.wroc.pl obsluguje male bufory TLS (-1 = nie wiadomo)
-char statusDanych[48] = "Brak danych";
-char statusGps[48] = "";
+bool needDownload = true;
+time_t nextDownload = 0;
+time_t lastGpsFetch = 0, lastGpsOk = 0;
+int mfln = -1;                    // whether mpk.wroc.pl supports small TLS buffers (-1 = unknown)
+char dataStatus[48] = "Brak danych";
+char gpsStatus[48] = "";
 
 void setup() {
   Serial.begin(115200);
@@ -66,20 +66,20 @@ void setup() {
   mx.begin();
   mx.control(MD_MAX72XX::UPDATE, MD_MAX72XX::OFF);
   LittleFS.begin();
-  wczytajKonfig();
-  mx.control(MD_MAX72XX::INTENSITY, cfg.jasnosc);
-  napis("Laczenie z WiFi");
+  loadConfig();
+  mx.control(MD_MAX72XX::INTENSITY, cfg.brightness);
+  showMessage("Laczenie z WiFi");
 
   WiFi.mode(WIFI_STA);
-  WiFi.hostname(NAZWA_HOSTA);
+  WiFi.hostname(HOSTNAME);
   WiFi.begin(ssid, pass);
   while (WiFi.status() != WL_CONNECTED) delay(500);
   Serial.println(WiFi.localIP());
 
-  configTime(STREFA, "pool.ntp.org", "time.google.com");
+  configTime(TIMEZONE, "pool.ntp.org", "time.google.com");
 
-  ArduinoOTA.setHostname(NAZWA_HOSTA);
-  ArduinoOTA.setPassword(OTA_HASLO);
+  ArduinoOTA.setHostname(HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.onStart([]() {
     mx.clear();
     mx.update();
@@ -87,65 +87,65 @@ void setup() {
   ArduinoOTA.begin();
   MDNS.addService("http", "tcp", 80);
 
-  uruchomWww();
-  odswiez();
+  startWebServer();
+  refresh();
 }
 
 void loop() {
   ArduinoOTA.handle();
-  www.handleClient();
+  webServer.handleClient();
 
-  if (odswiezTeraz) {
-    odswiezTeraz = false;
-    odswiez();
+  if (refreshNow) {
+    refreshNow = false;
+    refresh();
     return;
   }
 
-  unsigned long minelo = millis() - ostatni;
-  if (maxPrzes > 0 && przesuniecie < maxPrzes) {
-    // najpierw postoj z ucietym tylem, potem przewijanie
-    if (minelo >= (unsigned long)(przesuniecie == 0 ? POSTOJ : KROK)) {
-      przesuniecie++;
-      klatka();
-      ostatni = millis();
+  unsigned long elapsed = millis() - lastStepMs;
+  if (maxScroll > 0 && scrollOffset < maxScroll) {
+    // pause on the clipped text first, then scroll pixel by pixel
+    if (elapsed >= (unsigned long)(scrollOffset == 0 ? PAUSE_START : SCROLL_STEP)) {
+      scrollOffset++;
+      renderFrame();
+      lastStepMs = millis();
     }
-  } else if (minelo >= (unsigned long)(maxPrzes > 0 ? KONIEC : POSTOJ + KONIEC)) {
-    if (!komunikat[0] && akt + 1 < ile) {
-      akt++;
-      start();
+  } else if (elapsed >= (unsigned long)(maxScroll > 0 ? PAUSE_END : PAUSE_START + PAUSE_END)) {
+    if (!message[0] && currentIdx + 1 < depCount) {
+      currentIdx++;
+      startItem();
     } else {
-      odswiez();
+      refresh();
     }
   }
 }
 
-// wywolywane po pokazaniu wszystkich odjazdow - tu robimy cala ciezka prace,
-// zeby siec nie przerywala przewijania
-void odswiez() {
-  komunikat[0] = 0;
-  ile = 0;
-  time_t teraz = time(nullptr);
+// Called after cycling through all departures - network I/O happens here
+// so it does not stutter text scrolling.
+void refresh() {
+  message[0] = 0;
+  depCount = 0;
+  time_t now = time(nullptr);
 
-  if (teraz < 1700000000) {
-    strlcpy(komunikat, "Czekam na czas", sizeof(komunikat));
-  } else if (!cfg.ileSlupkow) {
-    snprintf(komunikat, sizeof(komunikat), "Wybierz przystanek: %s",
+  if (now < 1700000000) {
+    strlcpy(message, "Czekam na czas", sizeof(message));
+  } else if (!cfg.stopCount) {
+    snprintf(message, sizeof(message), "Wybierz przystanek: %s",
              WiFi.localIP().toString().c_str());
   } else {
-    if (trzebaPobrac || teraz >= nastepnePobranie) pobierzDane(teraz);
-    if (!daneSa()) {
-      strlcpy(komunikat, statusDanych, sizeof(komunikat));
+    if (needDownload || now >= nextDownload) downloadScheduleData(now);
+    if (!hasScheduleData()) {
+      strlcpy(message, dataStatus, sizeof(message));
     } else {
-      zbierzKandydatow(teraz);
-      if (cfg.gps && ileKand && teraz - ostatniGps >= CO_ILE_GPS) {
-        pobierzGps(teraz);
-        teraz = time(nullptr);
+      collectCandidates(now);
+      if (cfg.gps && candidateCount && now - lastGpsFetch >= GPS_INTERVAL_S) {
+        fetchGps(now);
+        now = time(nullptr);
       }
-      if (!cfg.gps || teraz - gpsOk > 90) ileEta = 0;   // stare pozycje = tylko rozklad
-      wybierzOdjazdy(teraz);
-      if (!ile) strlcpy(komunikat, "Brak odjazdow", sizeof(komunikat));
+      if (!cfg.gps || now - lastGpsOk > 90) etaCount = 0;  // stale GPS -> fall back to schedule
+      selectDepartures(now);
+      if (!depCount) strlcpy(message, "Brak odjazdow", sizeof(message));
     }
   }
-  akt = 0;
-  start();
+  currentIdx = 0;
+  startItem();
 }

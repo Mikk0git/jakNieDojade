@@ -1,14 +1,14 @@
-name: Dane rozkladu
+name: Build schedule data
 
 on:
   schedule:
-    - cron: "17 1 * * *"   # codziennie ok. 2:17/3:17 czasu polskiego (cron w UTC)
+    - cron: "17 1 * * *"   # daily around 02:17/03:17 Europe/Warsaw (cron is in UTC)
   workflow_dispatch:
   push:
     branches: [main]
     paths:
       - tools/**
-      - .github/workflows/dane.yml
+      - .github/workflows/build-data.yml
 
 permissions:
   contents: read

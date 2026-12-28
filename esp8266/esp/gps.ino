@@ -1,112 +1,112 @@
-// Opoznienia na zywo: pozycje pojazdow z mpk.wroc.pl dopasowane do wzorcow kursow
+// Live delays: fetches vehicle GPS positions from mpk.wroc.pl and projects them onto trip patterns
 
-void pobierzGps(time_t teraz) {
-  ostatniGps = teraz;
+void fetchGps(time_t now) {
+  lastGpsFetch = now;
 
-  // pytamy tylko o linie, ktore sa w najblizszych odjazdach
+  // Query only the lines present in the upcoming scheduled candidates
   String body;
-  char byly[16][6];
-  int ileL = 0;
-  for (int i = 0; i < ileKand && ileL < 16; i++) {
+  char seen[16][6];
+  int seenCount = 0;
+  for (int i = 0; i < candidateCount && seenCount < 16; i++) {
     int j = 0;
-    while (j < ileL && strcasecmp(byly[j], kand[i].nr)) j++;
-    if (j < ileL) continue;
-    strlcpy(byly[ileL++], kand[i].nr, 6);
+    while (j < seenCount && strcasecmp(seen[j], candidates[i].line)) j++;
+    if (j < seenCount) continue;
+    strlcpy(seen[seenCount++], candidates[i].line, 6);
     if (body.length()) body += '&';
     body += "busList%5B%5D%5B%5D=";
-    for (const char* c = kand[i].nr; *c; c++) body += (char)tolower(*c);
+    for (const char* c = candidates[i].line; *c; c++) body += (char)tolower(*c);
   }
-  if (!ileL) return;
+  if (!seenCount) return;
 
-  BearSSL::WiFiClientSecure cli;
-  cli.setInsecure();
-  if (mfln < 0) mfln = cli.probeMaxFragmentLength("mpk.wroc.pl", 443, 1024) ? 1 : 0;
-  if (mfln) cli.setBufferSizes(1024, 512);
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();
+  if (mfln < 0) mfln = client.probeMaxFragmentLength("mpk.wroc.pl", 443, 1024) ? 1 : 0;
+  if (mfln) client.setBufferSizes(1024, 512);
 
   HTTPClient http;
   http.useHTTP10(true);
   http.setTimeout(8000);
-  if (!http.begin(cli, "https://mpk.wroc.pl/bus_position")) {
-    strlcpy(statusGps, "blad polaczenia", sizeof(statusGps));
+  if (!http.begin(client, "https://mpk.wroc.pl/bus_position")) {
+    strlcpy(gpsStatus, "blad polaczenia", sizeof(gpsStatus));
     return;
   }
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-  int kod = http.POST(body);
-  if (kod != 200) {
-    snprintf(statusGps, sizeof(statusGps), "HTTP %d", kod);
+  int code = http.POST(body);
+  if (code != 200) {
+    snprintf(gpsStatus, sizeof(gpsStatus), "HTTP %d", code);
     http.end();
     return;
   }
 
-  JsonDocument filtr;
-  filtr[0]["name"] = true;
-  filtr[0]["x"] = true;
-  filtr[0]["y"] = true;
-  filtr[0]["k"] = true;
+  JsonDocument filter;
+  filter[0]["name"] = true;
+  filter[0]["x"] = true;
+  filter[0]["y"] = true;
+  filter[0]["k"] = true;
   JsonDocument doc;
-  DeserializationError e = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filtr));
+  DeserializationError err = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
   http.end();
-  if (e) {
-    snprintf(statusGps, sizeof(statusGps), "JSON: %s", e.c_str());
+  if (err) {
+    snprintf(gpsStatus, sizeof(gpsStatus), "JSON: %s", err.c_str());
     return;
   }
 
-  aktualizujPojazdy(doc.as<JsonArray>(), teraz);
+  updateVehicles(doc.as<JsonArray>(), now);
   doc.clear();
-  policzEta(teraz);
-  gpsOk = teraz;
-  snprintf(statusGps, sizeof(statusGps), "%d pojazdow, %d dopasowan", ilePoj, ileEta);
+  computeEtas(now);
+  lastGpsOk = now;
+  snprintf(gpsStatus, sizeof(gpsStatus), "%d pojazdow, %d dopasowan", vehicleCount, etaCount);
 }
 
-void aktualizujPojazdy(JsonArray arr, time_t teraz) {
+void updateVehicles(JsonArray arr, time_t now) {
   for (JsonObject v : arr) {
-    uint32_t k = v["k"] | 0UL;
-    float lat = v["x"] | 0.0f, lon = v["y"] | 0.0f;   // x = szerokosc, y = dlugosc
-    char nm[6];
-    if (v["name"].is<const char*>()) strlcpy(nm, v["name"].as<const char*>(), sizeof(nm));
-    else snprintf(nm, sizeof(nm), "%ld", (long)(v["name"] | 0L));
+    uint32_t id = v["k"] | 0UL;
+    float lat = v["x"] | 0.0f, lon = v["y"] | 0.0f;   // x = latitude, y = longitude
+    char line[6];
+    if (v["name"].is<const char*>()) strlcpy(line, v["name"].as<const char*>(), sizeof(line));
+    else snprintf(line, sizeof(line), "%ld", (long)(v["name"] | 0L));
 
     int i = 0;
-    while (i < ilePoj && poj[i].k != k) i++;
-    if (i == ilePoj) {
-      if (ilePoj == MAX_POJ) continue;
-      ilePoj++;
-      poj[i].k = k;
-      poj[i].linia[0] = 0;
+    while (i < vehicleCount && vehicles[i].id != id) i++;
+    if (i == vehicleCount) {
+      if (vehicleCount == MAX_VEHICLES) continue;
+      vehicleCount++;
+      vehicles[i].id = id;
+      vehicles[i].line[0] = 0;
     }
-    Pojazd& p = poj[i];
-    if (strcasecmp(p.linia, nm)) {                     // nowy albo zmienil linie
-      strlcpy(p.linia, nm, sizeof(p.linia));
+    Vehicle& p = vehicles[i];
+    if (strcasecmp(p.line, line)) {                   // new vehicle or changed line
+      strlcpy(p.line, line, sizeof(p.line));
       p.lat = lat;
       p.lon = lon;
-      p.maPoprz = false;
+      p.hasPrev = false;
     } else {
       float dy = (lat - p.lat) * 110540, dx = (lon - p.lon) * 70000;
-      if (dx * dx + dy * dy > 30 * 30) {               // ruszyl sie - znamy kierunek
-        p.plat = p.lat;
-        p.plon = p.lon;
-        p.maPoprz = true;
+      if (dx * dx + dy * dy > 30 * 30) {              // moved >30m -> direction is known
+        p.prevLat = p.lat;
+        p.prevLon = p.lon;
+        p.hasPrev = true;
         p.lat = lat;
         p.lon = lon;
       }
     }
-    p.widziany = teraz;
+    p.lastSeen = now;
   }
-  int j = 0;
-  for (int i = 0; i < ilePoj; i++) if (teraz - poj[i].widziany <= 60) poj[j++] = poj[i];
-  ilePoj = j;
+  int kept = 0;
+  for (int i = 0; i < vehicleCount; i++) if (now - vehicles[i].lastSeen <= 60) vehicles[kept++] = vehicles[i];
+  vehicleCount = kept;
 }
 
-// najblizszy punkt lamanej: zwraca odleglosc [m], ustawia odcinek i ulamek
-float rzut(float x, float y, int n, const int32_t* px, const int32_t* py, int& seg, float& u) {
+// Closest point on polyline: returns distance [m], sets segment index and fraction u in [0, 1]
+float projectToPolyline(float x, float y, int n, const int32_t* px, const int32_t* py, int& seg, float& u) {
   float best = 1e9;
   seg = 0;
   u = 0;
   for (int i = 0; i + 1 < n; i++) {
     float ax = px[i], ay = py[i];
     float dx = px[i + 1] - ax, dy = py[i + 1] - ay;
-    float L = dx * dx + dy * dy;
-    float t = L > 0 ? ((x - ax) * dx + (y - ay) * dy) / L : 0;
+    float lenSq = dx * dx + dy * dy;
+    float t = lenSq > 0 ? ((x - ax) * dx + (y - ay) * dy) / lenSq : 0;
     t = constrain(t, 0.0f, 1.0f);
     float ex = ax + t * dx - x, ey = ay + t * dy - y;
     float d = sqrtf(ex * ex + ey * ey);
@@ -119,64 +119,66 @@ float rzut(float x, float y, int n, const int32_t* px, const int32_t* py, int& s
   return best;
 }
 
-void policzEta(time_t teraz) {
-  ileEta = 0;
+void computeEtas(time_t now) {
+  etaCount = 0;
   char buf[512];
-  char* p[6 + 3 * MAX_PKT];
-  int32_t px[MAX_PKT], py[MAX_PKT], dt[MAX_PKT];
+  char* f[6 + 3 * MAX_POINTS];
+  int32_t px[MAX_POINTS], py[MAX_POINTS], dt[MAX_POINTS];
 
-  for (uint8_t s = 0; s < cfg.ileSlupkow && ileEta < MAX_ETA; s++) {
-    char sc[32];
-    sciezka(s, sc, sizeof(sc));
-    File f = LittleFS.open(sc, "r");
-    if (!f) continue;
+  for (uint8_t s = 0; s < cfg.stopCount && etaCount < MAX_ETAS; s++) {
+    char path[32];
+    stopFilePath(s, path, sizeof(path));
+    File file = LittleFS.open(path, "r");
+    if (!file) continue;
     float lat0 = 0, lon0 = 0, kx = 70000, ky = 110540;
 
-    while (f.available() && ileEta < MAX_ETA) {
-      czytajLinie(f, buf, sizeof(buf));
+    while (file.available() && etaCount < MAX_ETAS) {
+      readLine(file, buf, sizeof(buf));
       if (buf[0] == 'D') break;
       if (buf[0] == 'O') {
-        podziel(buf, p, 3);
-        lat0 = atof(p[1]);
-        lon0 = atof(p[2]);
+        splitCsv(buf, f, 3);
+        lat0 = atof(f[1]);
+        lon0 = atof(f[2]);
         kx = 111320 * cos(lat0 * DEG_TO_RAD);
         continue;
       }
       if (buf[0] != 'P') continue;
 
-      int n = podziel(buf, p, 6 + 3 * MAX_PKT);
+      int n = splitCsv(buf, f, 6 + 3 * MAX_POINTS);
       if (n < 6) continue;
-      const char* nr = p[2];
-      bool ktos = false;                               // czy jest jakis pojazd tej linii
-      for (int v = 0; v < ilePoj; v++) if (poj[v].maPoprz && !strcasecmp(poj[v].linia, nr)) ktos = true;
-      if (!ktos) continue;
+      const char* line = f[2];
+      bool hasVehicle = false;                        // check if any moving vehicle matches this line
+      for (int v = 0; v < vehicleCount; v++) {
+        if (vehicles[v].hasPrev && !strcasecmp(vehicles[v].line, line)) hasVehicle = true;
+      }
+      if (!hasVehicle) continue;
 
-      int wz = atoi(p[1]), nasz = atoi(p[4]), np = atoi(p[5]);
-      if (np < 2 || np > MAX_PKT || n < 6 + 3 * np) continue;
-      for (int i = 0; i < np; i++) {
-        px[i] = atol(p[6 + 3 * i]);
-        py[i] = atol(p[7 + 3 * i]);
-        dt[i] = atol(p[8 + 3 * i]);
+      int pat = atoi(f[1]), ourIdx = atoi(f[4]), numPts = atoi(f[5]);
+      if (numPts < 2 || numPts > MAX_POINTS || n < 6 + 3 * numPts) continue;
+      for (int i = 0; i < numPts; i++) {
+        px[i] = atol(f[6 + 3 * i]);
+        py[i] = atol(f[7 + 3 * i]);
+        dt[i] = atol(f[8 + 3 * i]);
       }
 
-      for (int v = 0; v < ilePoj && ileEta < MAX_ETA; v++) {
-        Pojazd& q = poj[v];
-        if (!q.maPoprz || strcasecmp(q.linia, nr)) continue;
-        int seg, seg0;
-        float u, u0;
-        float d = rzut((q.lon - lon0) * kx, (q.lat - lat0) * ky, np, px, py, seg, u);
-        if (d > 150) continue;                         // poza trasa
-        rzut((q.plon - lon0) * kx, (q.plat - lat0) * ky, np, px, py, seg0, u0);
-        if (seg + u <= seg0 + u0) continue;            // jedzie w druga strone
-        float dtTeraz = dt[seg] + u * (dt[seg + 1] - dt[seg]);
-        Eta& e = eta[ileEta++];
-        e.kiedy = teraz - (time_t)dtTeraz;
-        e.k = q.k;
-        e.slupek = s;
-        e.wzorzec = wz;
-        e.minal = seg + u > nasz + 0.05f;
+      for (int v = 0; v < vehicleCount && etaCount < MAX_ETAS; v++) {
+        Vehicle& q = vehicles[v];
+        if (!q.hasPrev || strcasecmp(q.line, line)) continue;
+        int seg, prevSeg;
+        float u, prevU;
+        float dist = projectToPolyline((q.lon - lon0) * kx, (q.lat - lat0) * ky, numPts, px, py, seg, u);
+        if (dist > 150) continue;                     // off route
+        projectToPolyline((q.prevLon - lon0) * kx, (q.prevLat - lat0) * ky, numPts, px, py, prevSeg, prevU);
+        if (seg + u <= prevSeg + prevU) continue;     // moving in the opposite direction
+        float dtNow = dt[seg] + u * (dt[seg + 1] - dt[seg]);
+        Eta& e = etas[etaCount++];
+        e.arrivalTime = now - (time_t)dtNow;
+        e.vehicleId = q.id;
+        e.stopIdx = s;
+        e.pattern = pat;
+        e.passed = seg + u > ourIdx + 0.05f;
       }
     }
-    f.close();
+    file.close();
   }
 }

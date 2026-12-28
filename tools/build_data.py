@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Buduje pliki danych dla tablicy ESP8266 z GTFS MPK Wrocław.
+"""Builds compact transit schedule files for the ESP8266 board from MPK Wroclaw GTFS.
 
-Wynik (katalog --out, domyślnie public/), publikowany na GitHub Pages:
-  stops.json    lista słupków do wyszukiwarki na stronie konfiguracji ESP
-  s/<id>.txt    rozkład jednego słupka w prostym formacie tekstowym
-  meta.json     data wygenerowania
+Output (--out directory, default: public/), published to GitHub Pages:
+  stops.json    list of stop posts for the ESP web configuration search
+  s/<id>.txt    schedule for a single stop post in a compact text format
+  meta.json     build metadata (timestamp, stop count, calendar range)
 
-Format s/<id>.txt (pola po przecinku, jedna rzecz na linię):
-  V,1                                   wersja formatu
-  N,<nazwa>                             nazwa przystanku (bez polskich znaków)
-  O,<lat>,<lon>                         początek lokalnego układu współrzędnych
-  C,<service>,<pnwtscpn 0/1>,<od>,<do>  kalendarz (calendar.txt)
-  E,<service>,<data>,<typ>              wyjątki (calendar_dates.txt)
-  P,<nr>,<linia>,<kierunek>,<nasz>,<n>,x,y,dt,...
-        wzorzec kursu: n punktów (przystanki przed naszym, nasz i następny),
-        x/y w metrach względem O, dt = sekundy względem odjazdu z naszego słupka
-  D,<sekundy od północy>,<service>,<nr wzorca>,<linia>   odjazd, posortowane
+Format of s/<id>.txt (comma-separated fields, one record per line):
+  V,1                                         format version
+  N,<name>                                    stop name (ASCII, diacritics stripped)
+  O,<lat>,<lon>                               local coordinate system origin
+  C,<service>,<mon..sun 0/1>,<start>,<end>    calendar rule (calendar.txt)
+  E,<service>,<date>,<type>                   calendar exception (calendar_dates.txt)
+  P,<idx>,<line>,<headsign>,<our_idx>,<n>,x,y,dt,...
+        trip pattern: n points (stops before ours, ours, and the next stop),
+        x/y in meters relative to O, dt = seconds relative to departure from our stop
+  D,<seconds_since_midnight>,<service>,<pattern_idx>,<line>   sorted departures
 
-Użycie:
-  python3 tools/build_data.py                    # pobiera GTFS z Otwartego Wrocławia
-  python3 tools/build_data.py --zip plik.zip     # z lokalnego pliku
+Usage:
+  python3 tools/build_data.py                    # fetches latest GTFS from Open Data Wroclaw
+  python3 tools/build_data.py --zip file.zip     # builds from a local GTFS zip
 """
 import argparse, csv, io, json, re, shutil, statistics, unicodedata, urllib.request, zipfile
 from collections import Counter, defaultdict
@@ -29,160 +29,162 @@ from pathlib import Path
 
 GTFS_LIST_URL = "https://open-data.cui.wroclaw.pl/hdb/ft/6/"
 BASE_URL = "https://open-data.cui.wroclaw.pl"
-OKNO = 15  # ile przystanków przed naszym trafia do geometrii (dopasowanie GPS)
-DNI = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
-UA = {"User-Agent": "jakNieDojade-builder"}
+WINDOW = 15  # number of preceding stops included in geometry for GPS matching
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+USER_AGENT = {"User-Agent": "jakNieDojade-builder"}
 
 
-def znajdz_aktualny_gtfs():
-    req = urllib.request.Request(GTFS_LIST_URL, headers=UA)
+def find_latest_gtfs():
+    req = urllib.request.Request(GTFS_LIST_URL, headers=USER_AGENT)
     with urllib.request.urlopen(req, timeout=60) as r:
         html = r.read().decode("utf-8", "ignore")
-    wiersze = re.findall(r"<tr>(.*?)</tr>", html, re.S)
-    dzis = datetime.now(timezone.utc).strftime("%Y%m%d")
-    kand = []
-    for w in wiersze:
-        if "<td>zip</td>" not in w:
+    rows = re.findall(r"<tr>(.*?)</tr>", html, re.S)
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    candidates = []
+    for row in rows:
+        if "<td>zip</td>" not in row:
             continue
-        m_n = re.search(r"OtwartyWroclaw_rozklad_jazdy_GTFS_(\d{2})(\d{2})(\d{4})", w)
-        m_u = re.search(r'href="(/hdb/download/(\d+)/)"', w)
-        if m_n and m_u:
-            d, m, y = m_n.groups()
-            kand.append((f"{y}{m}{d}", int(m_u.group(2)), BASE_URL + m_u.group(1)))
-    if not kand:
-        raise RuntimeError(f"Nie znaleziono pliku GTFS na {GTFS_LIST_URL}")
-    aktualne = [k for k in kand if k[0] <= dzis] or kand
-    wybrany = max(aktualne)
-    print(f"Wybrany GTFS: {wybrany[0]} ({wybrany[2]})")
-    return wybrany[2]
+        m_name = re.search(r"OtwartyWroclaw_rozklad_jazdy_GTFS_(\d{2})(\d{2})(\d{4})", row)
+        m_url = re.search(r'href="(/hdb/download/(\d+)/)"', row)
+        if m_name and m_url:
+            d, m, y = m_name.groups()
+            candidates.append((f"{y}{m}{d}", int(m_url.group(2)), BASE_URL + m_url.group(1)))
+    if not candidates:
+        raise RuntimeError(f"No GTFS zip file found at {GTFS_LIST_URL}")
+    active = [c for c in candidates if c[0] <= today] or candidates
+    selected = max(active)
+    print(f"Selected GTFS: {selected[0]} ({selected[2]})")
+    return selected[2]
 
 
-def ascii(s):
+def to_ascii(s):
     s = s.replace("ł", "l").replace("Ł", "L")
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
     return " ".join(s.replace(",", " ").split())
 
 
-def czytaj(z, nazwa):
-    if nazwa not in z.namelist():
+def read_csv(z, filename):
+    if filename not in z.namelist():
         return
-    with z.open(nazwa) as f:
+    with z.open(filename) as f:
         yield from csv.DictReader(io.TextIOWrapper(f, "utf-8-sig"))
 
 
-def klucz_linii(nr):
-    return (not nr.isdigit(), int(nr) if nr.isdigit() else 0, nr)
+def line_sort_key(line):
+    return (not line.isdigit(), int(line) if line.isdigit() else 0, line)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--zip", help="lokalny plik GTFS zamiast pobierania")
-    ap.add_argument("--url", help="bezpośredni URL pliku ZIP (domyślnie najnowszy z open-data.cui.wroclaw.pl)")
-    ap.add_argument("--out", default="public")
-    a = ap.parse_args()
+    ap.add_argument("--zip", help="local GTFS zip file instead of downloading")
+    ap.add_argument("--url", help="direct GTFS zip URL (defaults to latest from open-data.cui.wroclaw.pl)")
+    ap.add_argument("--out", default="public", help="output directory (default: public)")
+    args = ap.parse_args()
 
-    if a.zip:
-        dane = Path(a.zip).read_bytes()
+    if args.zip:
+        raw = Path(args.zip).read_bytes()
     else:
-        url = a.url or znajdz_aktualny_gtfs()
-        req = urllib.request.Request(url, headers=UA)
+        url = args.url or find_latest_gtfs()
+        req = urllib.request.Request(url, headers=USER_AGENT)
         with urllib.request.urlopen(req, timeout=180) as r:
-            dane = r.read()
-    z = zipfile.ZipFile(io.BytesIO(dane))
+            raw = r.read()
+    z = zipfile.ZipFile(io.BytesIO(raw))
 
-    stops = {r["stop_id"]: r for r in czytaj(z, "stops.txt")}
-    linie = {r["route_id"]: r["route_short_name"].strip() for r in czytaj(z, "routes.txt")}
-    kursy = {r["trip_id"]: r for r in czytaj(z, "trips.txt")}
-    kalendarz = list(czytaj(z, "calendar.txt"))
-    wyjatki = list(czytaj(z, "calendar_dates.txt"))
+    stops = {r["stop_id"]: r for r in read_csv(z, "stops.txt")}
+    routes = {r["route_id"]: r["route_short_name"].strip() for r in read_csv(z, "routes.txt")}
+    trips = {r["trip_id"]: r for r in read_csv(z, "trips.txt")}
+    calendar = list(read_csv(z, "calendar.txt"))
+    exceptions = list(read_csv(z, "calendar_dates.txt"))
 
-    trasy = defaultdict(list)  # trip_id -> [(nr, sekundy, stop_id, pickup_type)]
-    for r in czytaj(z, "stop_times.txt"):
+    trip_stops = defaultdict(list)  # trip_id -> [(seq, seconds, stop_id, pickup_type)]
+    for r in read_csv(z, "stop_times.txt"):
         t = r["departure_time"] or r["arrival_time"]
         if not t:
             continue
         h, m, s = map(int, t.split(":"))
-        trasy[r["trip_id"]].append(
+        trip_stops[r["trip_id"]].append(
             (int(r["stop_sequence"]), h * 3600 + m * 60 + s, r["stop_id"], r.get("pickup_type") or "0"))
 
-    kanon = {}
-    wzorce = defaultdict(lambda: defaultdict(list))  # stop -> klucz -> [offsety]
-    odjazdy = defaultdict(list)                       # stop -> [(sek, service, klucz)]
-    for tid, t in trasy.items():
-        k = kursy.get(tid)
-        if not k or len(t) < 2:
+    canonical = {}
+    patterns = defaultdict(lambda: defaultdict(list))  # stop_id -> key -> [time_offsets]
+    departures = defaultdict(list)                     # stop_id -> [(sec, service_id, key)]
+    for tid, seq in trip_stops.items():
+        trip = trips.get(tid)
+        if not trip or len(seq) < 2:
             continue
-        t.sort()
-        nr = linie.get(k["route_id"], "?")
-        kier = ascii(k.get("trip_headsign", ""))
-        for i in range(len(t) - 1):  # z ostatniego przystanku się nie odjeżdża
-            _, sek, sid, pickup = t[i]
+        seq.sort()
+        line = routes.get(trip["route_id"], "?")
+        headsign = to_ascii(trip.get("trip_headsign", ""))
+        for i in range(len(seq) - 1):  # passengers cannot board at the final stop
+            _, sec, sid, pickup = seq[i]
             if pickup == "1" or sid not in stops:
                 continue
-            p = max(0, i - OKNO)
-            okno = t[p:i + 2]
-            klucz = (nr, kier, tuple(x[2] for x in okno), i - p)
-            klucz = kanon.setdefault(klucz, klucz)
-            wzorce[sid][klucz].append(tuple(x[1] - sek for x in okno))
-            odjazdy[sid].append((sek, k["service_id"], klucz))
+            start_idx = max(0, i - WINDOW)
+            window = seq[start_idx:i + 2]
+            key = (line, headsign, tuple(x[2] for x in window), i - start_idx)
+            key = canonical.setdefault(key, key)
+            patterns[sid][key].append(tuple(x[1] - sec for x in window))
+            departures[sid].append((sec, trip["service_id"], key))
 
-    out = Path(a.out)
+    out = Path(args.out)
     shutil.rmtree(out, ignore_errors=True)
     (out / "s").mkdir(parents=True)
 
-    indeks = []
-    for sid, lista in odjazdy.items():
-        s = stops[sid]
-        lat0, lon0 = float(s["stop_lat"]), float(s["stop_lon"])
+    index = []
+    for sid, dep_list in departures.items():
+        stop = stops[sid]
+        lat0, lon0 = float(stop["stop_lat"]), float(stop["stop_lon"])
         klat, klon = 110540, 111320 * cos(radians(lat0))
-        klucze = sorted(wzorce[sid], key=lambda k: (klucz_linii(k[0]), k[1], k[2]))
-        nr_wz = {k: i for i, k in enumerate(klucze)}
-        uslugi = {x[1] for x in lista}
+        keys = sorted(patterns[sid], key=lambda k: (line_sort_key(k[0]), k[1], k[2]))
+        pattern_idx = {k: i for i, k in enumerate(keys)}
+        services = {x[1] for x in dep_list}
 
-        w = ["V,1", f"N,{ascii(s['stop_name'])}", f"O,{lat0:.6f},{lon0:.6f}"]
-        for r in kalendarz:
-            if r["service_id"] in uslugi:
-                dni = "".join(r[d] for d in DNI)
-                w.append(f"C,{r['service_id']},{dni},{r['start_date']},{r['end_date']}")
-        for r in wyjatki:
-            if r["service_id"] in uslugi:
-                w.append(f"E,{r['service_id']},{r['date']},{r['exception_type']}")
-        for i, k in enumerate(klucze):
-            nr, kier, ids, nasz = k
-            med = [int(statistics.median(c)) for c in zip(*wzorce[sid][k])]
-            pkt = []
-            for st, dt in zip(ids, med):
-                q = stops[st]
-                pkt += [round((float(q["stop_lon"]) - lon0) * klon),
-                        round((float(q["stop_lat"]) - lat0) * klat), dt]
-            w.append(",".join(map(str, ["P", i, nr, kier, nasz, len(ids), *pkt])))
-        for sek, usl, k in sorted(lista, key=lambda x: (x[0], klucz_linii(x[2][0]))):
-            w.append(f"D,{sek},{usl},{nr_wz[k]},{k[0]}")
-        (out / "s" / f"{sid}.txt").write_text("\n".join(w) + "\n", encoding="ascii")
+        lines_out = ["V,1", f"N,{to_ascii(stop['stop_name'])}", f"O,{lat0:.6f},{lon0:.6f}"]
+        for r in calendar:
+            if r["service_id"] in services:
+                days_mask = "".join(r[d] for d in DAYS)
+                lines_out.append(f"C,{r['service_id']},{days_mask},{r['start_date']},{r['end_date']}")
+        for r in exceptions:
+            if r["service_id"] in services:
+                lines_out.append(f"E,{r['service_id']},{r['date']},{r['exception_type']}")
+        for i, k in enumerate(keys):
+            line, headsign, stop_ids, our_idx = k
+            median_dt = [int(statistics.median(col)) for col in zip(*patterns[sid][k])]
+            points = []
+            for st_id, dt in zip(stop_ids, median_dt):
+                q = stops[st_id]
+                points += [round((float(q["stop_lon"]) - lon0) * klon),
+                           round((float(q["stop_lat"]) - lat0) * klat), dt]
+            lines_out.append(",".join(map(str, ["P", i, line, headsign, our_idx, len(stop_ids), *points])))
+        for sec, svc, k in sorted(dep_list, key=lambda x: (x[0], line_sort_key(x[2][0]))):
+            lines_out.append(f"D,{sec},{svc},{pattern_idx[k]},{k[0]}")
+        (out / "s" / f"{sid}.txt").write_text("\n".join(lines_out) + "\n", encoding="ascii")
 
-        kier = Counter(k[1] for _, _, k in lista).most_common(3)
-        indeks.append({
+        top_headsigns = Counter(k[1] for _, _, k in dep_list).most_common(3)
+        index.append({
             "i": sid,
-            "n": s["stop_name"],
-            "c": s.get("stop_code", ""),
-            "l": sorted({k[0] for k in klucze}, key=klucz_linii),
-            "k": [k for k, _ in kier],
+            "n": stop["stop_name"],
+            "c": stop.get("stop_code", ""),
+            "l": sorted({k[0] for k in keys}, key=line_sort_key),
+            "k": [h for h, _ in top_headsigns],
         })
 
-    indeks.sort(key=lambda x: (x["n"], x["c"]))
-    (out / "stops.json").write_text(json.dumps(indeks, ensure_ascii=False, separators=(",", ":")),
+    index.sort(key=lambda x: (x["n"], x["c"]))
+    (out / "stops.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")),
                                     encoding="utf-8")
-    meta = {"wygenerowano": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "slupkow": len(indeks),
-            "kalendarz": [(r["start_date"], r["end_date"]) for r in kalendarz]}
+    meta = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "stops_count": len(index),
+        "calendar": [(r["start_date"], r["end_date"]) for r in calendar],
+    }
     (out / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     (out / ".nojekyll").write_text("")
     (out / "index.html").write_text(
-        "<!doctype html><meta charset=utf-8><title>jakNieDojade - dane</title>"
-        "<p>Dane rozkładu MPK Wrocław dla tablicy ESP8266. "
+        "<!doctype html><meta charset=utf-8><title>jakNieDojade - data</title>"
+        "<p>MPK Wroclaw schedule data for the ESP8266 departure board. "
         "<a href=stops.json>stops.json</a> · <a href=meta.json>meta.json</a></p>",
         encoding="utf-8")
-    print(f"Słupków: {len(indeks)}, wzorców: {len(kanon)}, wynik w {out}/")
+    print(f"Stops: {len(index)}, patterns: {len(canonical)}, output in {out}/")
 
 
 if __name__ == "__main__":
