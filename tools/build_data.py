@@ -21,16 +21,40 @@ Użycie:
   python3 tools/build_data.py                    # pobiera GTFS z Otwartego Wrocławia
   python3 tools/build_data.py --zip plik.zip     # z lokalnego pliku
 """
-import argparse, csv, io, json, shutil, statistics, unicodedata, urllib.request, zipfile
+import argparse, csv, io, json, re, shutil, statistics, unicodedata, urllib.request, zipfile
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from math import cos, radians
 from pathlib import Path
 
-GTFS_URL = ("https://www.wroclaw.pl/open-data/87b09b32-f076-4475-8ec9-6020ed1f9ac0/"
-            "OtwartyWroclaw_rozklad_jazdy_GTFS.zip")
+GTFS_LIST_URL = "https://open-data.cui.wroclaw.pl/hdb/ft/6/"
+BASE_URL = "https://open-data.cui.wroclaw.pl"
 OKNO = 15  # ile przystanków przed naszym trafia do geometrii (dopasowanie GPS)
 DNI = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+UA = {"User-Agent": "jakNieDojade-builder"}
+
+
+def znajdz_aktualny_gtfs():
+    req = urllib.request.Request(GTFS_LIST_URL, headers=UA)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        html = r.read().decode("utf-8", "ignore")
+    wiersze = re.findall(r"<tr>(.*?)</tr>", html, re.S)
+    dzis = datetime.now(timezone.utc).strftime("%Y%m%d")
+    kand = []
+    for w in wiersze:
+        if "<td>zip</td>" not in w:
+            continue
+        m_n = re.search(r"OtwartyWroclaw_rozklad_jazdy_GTFS_(\d{2})(\d{2})(\d{4})", w)
+        m_u = re.search(r'href="(/hdb/download/(\d+)/)"', w)
+        if m_n and m_u:
+            d, m, y = m_n.groups()
+            kand.append((f"{y}{m}{d}", int(m_u.group(2)), BASE_URL + m_u.group(1)))
+    if not kand:
+        raise RuntimeError(f"Nie znaleziono pliku GTFS na {GTFS_LIST_URL}")
+    aktualne = [k for k in kand if k[0] <= dzis] or kand
+    wybrany = max(aktualne)
+    print(f"Wybrany GTFS: {wybrany[0]} ({wybrany[2]})")
+    return wybrany[2]
 
 
 def ascii(s):
@@ -53,14 +77,15 @@ def klucz_linii(nr):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--zip", help="lokalny plik GTFS zamiast pobierania")
-    ap.add_argument("--url", default=GTFS_URL)
+    ap.add_argument("--url", help="bezpośredni URL pliku ZIP (domyślnie najnowszy z open-data.cui.wroclaw.pl)")
     ap.add_argument("--out", default="public")
     a = ap.parse_args()
 
     if a.zip:
         dane = Path(a.zip).read_bytes()
     else:
-        req = urllib.request.Request(a.url, headers={"User-Agent": "jakNieDojade-builder"})
+        url = a.url or znajdz_aktualny_gtfs()
+        req = urllib.request.Request(url, headers=UA)
         with urllib.request.urlopen(req, timeout=180) as r:
             dane = r.read()
     z = zipfile.ZipFile(io.BytesIO(dane))
