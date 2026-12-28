@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+
+# Arduino/ESP build
+build/
+*.bin
+*.elf
+
+# IDE
+.vscode/
+.idea/
+
+# Data (re-downloadable)
+*.zip
+OtwartyWroclaw_rozklad_jazdy_GTFS_*/
+14_*.json
+
+# Secrets
+secrets.h
