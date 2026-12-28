@@ -27,6 +27,11 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <p>Jasność: <input type="range" id="brightness" min="0" max="15"></p>
 <details><summary class="k">Zaawansowane</summary><p>Adres danych:<br><input id="baseUrl" style="width:100%;box-sizing:border-box"></p></details>
 <p><button id="save">Zapisz</button> <span id="info" class="k"></span></p>
+<details><summary class="k">Zmień sieć Wi-Fi</summary>
+<p><input id="wSsid" placeholder="Nowa nazwa sieci (SSID)" style="width:100%;box-sizing:border-box"></p>
+<p><input id="wPass" type="password" placeholder="Hasło Wi-Fi" style="width:100%;box-sizing:border-box"></p>
+<p><button id="saveWifi">Zapisz Wi-Fi i restartuj</button> <span id="wInfo" class="k"></span></p>
+</details>
 <script>
 let allStops=[],selected=[];
 const $=id=>document.getElementById(id);
@@ -57,13 +62,25 @@ $('save').onclick=async()=>{
  const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  $('info').textContent=r.ok?'Zapisano - tablica pobiera rozkład…':'Błąd zapisu';
 };
+$('saveWifi').onclick=async()=>{
+ const ssid=$('wSsid').value.trim();if(!ssid)return;
+ $('wInfo').textContent='Zapisywanie i restart…';
+ const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('wPass').value})});
+ $('wInfo').textContent=r.ok?'Zapisano – tablica restartuje się…':'Błąd zapisu';
+};
 (async()=>{
  const c=await fetchConfig();
  $('lines').value=c.lines;$('gps').checked=c.gps;$('brightness').value=c.brightness;$('baseUrl').value=c.baseUrl;
  selected=c.stops.slice();renderStatus(c.status);renderSelected();
  try{allStops=await (await fetch(c.baseUrl+'stops.json')).json();renderSelected()}
  catch(e){$('info').textContent='Nie mogę pobrać listy przystanków z '+c.baseUrl}
- setInterval(async()=>{try{renderStatus((await fetchConfig()).status)}catch(e){}},10000);
+ setInterval$('saveWifi').onclick=async()=>{
+ const ssid=$('wSsid').value.trim();if(!ssid)return;
+ $('wInfo').textContent='Zapisywanie i restart…';
+ const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('wPass').value})});
+ $('wInfo').textContent=r.ok?'Zapisano – tablica restartuje się…':'Błąd zapisu';
+};
+(async()=>{try{renderStatus((await fetchConfig()).status)}catch(e){}},10000);
 })();
 </script></body></html>)HTML";
 
@@ -71,6 +88,7 @@ void startWebServer() {
   webServer.on("/", HTTP_GET, []() { webServer.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
   webServer.on("/api/config", HTTP_GET, handleGetConfig);
   webServer.on("/api/config", HTTP_POST, handlePostConfig);
+  webServer.on("/api/wifi", HTTP_POST, handleWifiSave);
   webServer.begin();
 }
 

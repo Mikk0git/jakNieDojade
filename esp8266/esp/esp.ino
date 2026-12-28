@@ -46,6 +46,7 @@ char message[64] = "";            // non-empty = show status/error message inste
 int scrollOffset = 0, maxScroll = 0;
 unsigned long lastStepMs = 0;
 bool refreshNow = false;
+bool apMode = false;
 
 Candidate candidates[MAX_CANDIDATES]; int candidateCount = 0;
 Vehicle vehicles[MAX_VEHICLES];       int vehicleCount = 0;
@@ -68,13 +69,8 @@ void setup() {
   LittleFS.begin();
   loadConfig();
   mx.control(MD_MAX72XX::INTENSITY, cfg.brightness);
-  showMessage("Laczenie z WiFi");
 
-  WiFi.mode(WIFI_STA);
-  WiFi.hostname(HOSTNAME);
-  WiFi.begin(ssid, pass);
-  while (WiFi.status() != WL_CONNECTED) delay(500);
-  Serial.println(WiFi.localIP());
+  if (!connectWifi()) return;
 
   configTime(TIMEZONE, "pool.ntp.org", "time.google.com");
 
@@ -92,6 +88,10 @@ void setup() {
 }
 
 void loop() {
+  if (apMode) {
+    loopApPortal();
+    return;
+  }
   ArduinoOTA.handle();
   webServer.handleClient();
 

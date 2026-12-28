@@ -27,11 +27,12 @@ GitHub Actions (nightly)                 ESP8266
 1. **GitHub Pages:** in repository **Settings → Pages**, set **Source** to **GitHub Actions**. Then run the **Build schedule data** workflow in the **Actions** tab (or push to `main`).
    Data is served from `https://mikk0git.github.io/jakNieDojade/`.
 2. **ESP8266:**
-   - copy `esp8266/esp/secrets.h.example` to `secrets.h` and fill in your Wi-Fi credentials and OTA password;
+   - copy `esp8266/esp/secrets.h.example` to `secrets.h` (you can leave Wi-Fi empty and configure it later via the AP portal, or pre-fill it here);
    - in Arduino IDE: select your ESP8266 board and set **Flash Size** to **4MB (FS:2MB OTA:~1019KB)**;
    - install libraries: **ArduinoJson 7** and **MD_MAX72XX**;
    - upload `esp8266/esp/esp.ino`.
-3. **Selecting stops:** on first boot, the board displays its IP address. Open it (or `http://tablica.local`), search for a stop, pick 1–8 stop posts (directions), optionally filter by line numbers, and save.
+3. **Wi-Fi setup (AP mode):** if no Wi-Fi is configured or the saved network is unreachable for 15 s, the board starts an open access point **`Tablica-MPK`** (`192.168.4.1`) with a captive portal where you can scan and pick a Wi-Fi network. If no client connects to the AP for 5 minutes, it automatically restarts to retry the saved network.
+4. **Selecting stops:** once connected, the board displays its IP address. Open it (or `http://tablica.local`), search for a stop, pick 1–8 stop posts (directions), optionally filter by line numbers, and save. You can also change Wi-Fi credentials anytime from the same page.
 
 ## Running the data builder locally
 
