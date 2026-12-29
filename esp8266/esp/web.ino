@@ -26,6 +26,8 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <p>Tylko linie (puste = wszystkie): <input id="lines" placeholder="np. 4,17"></p>
 <p><label><input type="checkbox" id="gps"> Opóźnienia na żywo (GPS)</label></p>
 <p><label><input type="checkbox" id="displayOn"> Wyświetlacz włączony</label></p>
+<p><label><input type="checkbox" id="nightMode"> Auto-wyłączanie</label>:
+ od <input type="time" id="nightStart"> do <input type="time" id="nightEnd"></p>
 <p>Jasność: <input type="range" id="brightness" min="0" max="15"></p>
 <details><summary class="k">Zaawansowane</summary><p>Adres danych:<br><input id="baseUrl" style="width:100%;box-sizing:border-box"></p></details>
 <p><button id="save">Zapisz</button> <span id="info" class="k"></span></p>
@@ -41,7 +43,7 @@ const norm=s=>s.toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u03
 async function fetchConfig(){return (await fetch('/api/config')).json()}
 function renderStatus(s){
  $('board').textContent=s.message||s.departures.map(o=>o.line.padEnd(4)+o.headsign.slice(0,26).padEnd(27)+o.time).join('\n')||'-';
- $('status').textContent='IP '+s.ip+' · '+s.time+' · rozkład: '+s.data+(s.gps?' · GPS: '+s.gps:'')+' · wolny RAM '+s.heap+' B';
+ $('status').textContent='IP '+s.ip+' · '+s.time+(s.nightQuiet?' · wygaszony harmonogramem':'')+' · rozkład: '+s.data+(s.gps?' · GPS: '+s.gps:'')+' · wolny RAM '+s.heap+' B';
 }
 function describeStop(id){const s=allStops.find(x=>x.i==id);return s?s.n+(s.c?' ('+s.c+')':'')+' → '+s.k.join(', '):'słupek '+id}
 function renderSelected(){
@@ -70,7 +72,7 @@ $('toggleDisp').onclick=async()=>{
  if(r.ok)updateDispBtn(on);
 };
 $('save').onclick=async()=>{
- const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,displayOn:$('displayOn').checked,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
+ const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,displayOn:$('displayOn').checked,nightMode:$('nightMode').checked,nightStart:$('nightStart').value,nightEnd:$('nightEnd').value,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
  const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(r.ok)updateDispBtn(body.displayOn);
  $('info').textContent=r.ok?'Zapisano - tablica pobiera rozkład…':'Błąd zapisu';
@@ -83,7 +85,7 @@ $('saveWifi').onclick=async()=>{
 };
 (async()=>{
  const c=await fetchConfig();
- $('lines').value=c.lines;$('gps').checked=c.gps;updateDispBtn(c.displayOn!==false);$('brightness').value=c.brightness;$('baseUrl').value=c.baseUrl;
+ $('lines').value=c.lines;$('gps').checked=c.gps;updateDispBtn(c.displayOn!==false);$('nightMode').checked=!!c.nightMode;$('nightStart').value=c.nightStart||'23:00';$('nightEnd').value=c.nightEnd||'06:00';$('brightness').value=c.brightness;$('baseUrl').value=c.baseUrl;
  selected=c.stops.slice();renderStatus(c.status);renderSelected();
  try{allStops=await (await fetch(c.baseUrl+'stops.json')).json();renderSelected()}
  catch(e){$('info').textContent='Nie mogę pobrać listy przystanków z '+c.baseUrl}
@@ -120,6 +122,7 @@ void handleGetConfig() {
   st["data"] = dataStatus;
   st["gps"] = cfg.gps ? gpsStatus : "";
   st["heap"] = ESP.getFreeHeap();
+  st["nightQuiet"] = isNightQuiet(t);
   if (message[0]) st["message"] = message;
   JsonArray deps = st["departures"].to<JsonArray>();
   for (int i = 0; i < depCount; i++) {

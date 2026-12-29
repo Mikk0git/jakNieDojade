@@ -19,8 +19,26 @@ void drawText(const char* s, int x, int clipStart, int clipEnd) {
   }
 }
 
+bool displayWasOn = true;
+unsigned long lastScheduleCheckMs = 0;
+
+bool isNightQuiet(time_t now) {
+  if (!cfg.nightMode || now < 1700000000 || cfg.nightStart == cfg.nightEnd) return false;
+  struct tm tm;
+  localtime_r(&now, &tm);
+  uint16_t cur = tm.tm_hour * 60 + tm.tm_min;
+  if (cfg.nightStart < cfg.nightEnd) return cur >= cfg.nightStart && cur < cfg.nightEnd;
+  return cur >= cfg.nightStart || cur < cfg.nightEnd;   // spans midnight (e.g. 23:00 -> 06:00)
+}
+
+bool isDisplayActive() {
+  return apMode || (cfg.displayOn && !isNightQuiet(time(nullptr)));
+}
+
 void applyDisplayPower() {
-  if (!cfg.displayOn && !apMode) {
+  bool active = isDisplayActive();
+  displayWasOn = active;
+  if (!active) {
     mx.clear();
     mx.update();
     mx.control(MD_MAX72XX::SHUTDOWN, MD_MAX72XX::ON);
@@ -31,8 +49,14 @@ void applyDisplayPower() {
   }
 }
 
+void syncDisplaySchedule() {
+  if (millis() - lastScheduleCheckMs < 5000) return;
+  lastScheduleCheckMs = millis();
+  if (isDisplayActive() != displayWasOn) applyDisplayPower();
+}
+
 void renderFrame() {
-  if (!cfg.displayOn && !apMode) return;
+  if (!isDisplayActive()) return;
   mx.clear();
   if (message[0]) {
     drawText(message, -scrollOffset, 0, SCREEN_WIDTH);

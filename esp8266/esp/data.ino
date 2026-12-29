@@ -4,8 +4,21 @@ void setDefaultConfig() {
   memset(&cfg, 0, sizeof(cfg));
   cfg.gps = true;
   cfg.displayOn = true;
+  cfg.nightMode = false;
+  cfg.nightStart = 23 * 60;
+  cfg.nightEnd = 6 * 60;
   cfg.brightness = 1;
   strlcpy(cfg.baseUrl, DEFAULT_BASE_URL, sizeof(cfg.baseUrl));
+}
+
+uint16_t parseMinutes(const char* s, uint16_t fallback) {
+  int h = 0, m = 0;
+  if (!s || sscanf(s, "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return fallback;
+  return h * 60 + m;
+}
+
+void formatMinutes(uint16_t mins, char* out, size_t n) {
+  snprintf(out, n, "%02u:%02u", (mins / 60) % 24, mins % 60);
 }
 
 void configFromJson(JsonDocument& d) {
@@ -23,6 +36,9 @@ void configFromJson(JsonDocument& d) {
   strlcpy(cfg.lines, lines, sizeof(cfg.lines));
   cfg.gps = d["gps"] | true;
   cfg.displayOn = d["displayOn"].is<bool>() ? d["displayOn"].as<bool>() : true;
+  cfg.nightMode = d["nightMode"] | false;
+  cfg.nightStart = parseMinutes(d["nightStart"] | "", 23 * 60);
+  cfg.nightEnd = parseMinutes(d["nightEnd"] | "", 6 * 60);
   int bright = d["brightness"].is<int>() ? (int)d["brightness"] : (int)(d["jasnosc"] | 1);
   cfg.brightness = constrain(bright, 0, 15);
   const char* base = d["baseUrl"].is<const char*>() ? d["baseUrl"].as<const char*>()
@@ -39,6 +55,12 @@ void configToJson(JsonDocument& d) {
   d["lines"] = cfg.lines;
   d["gps"] = cfg.gps;
   d["displayOn"] = cfg.displayOn;
+  d["nightMode"] = cfg.nightMode;
+  char tBuf[6];
+  formatMinutes(cfg.nightStart, tBuf, sizeof(tBuf));
+  d["nightStart"] = tBuf;
+  formatMinutes(cfg.nightEnd, tBuf, sizeof(tBuf));
+  d["nightEnd"] = tBuf;
   d["brightness"] = cfg.brightness;
   d["baseUrl"] = cfg.baseUrl;
 }

@@ -94,6 +94,7 @@ void loop() {
   }
   ArduinoOTA.handle();
   webServer.handleClient();
+  syncDisplaySchedule();
 
   if (refreshNow) {
     refreshNow = false;

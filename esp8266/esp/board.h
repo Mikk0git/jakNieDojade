@@ -30,6 +30,9 @@ struct Config {
   char lines[64];          // optional line filter e.g. "4,17,A"; empty = all lines
   bool gps;
   bool displayOn;
+  bool nightMode;
+  uint16_t nightStart;     // minutes since midnight (e.g. 23*60 = 23:00)
+  uint16_t nightEnd;       // minutes since midnight (e.g. 6*60 = 06:00)
   uint8_t brightness;      // 0..15
   char baseUrl[100];
 };
