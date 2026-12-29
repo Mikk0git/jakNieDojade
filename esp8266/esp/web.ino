@@ -25,7 +25,6 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <h3>Ustawienia</h3>
 <p>Tylko linie (puste = wszystkie): <input id="lines" placeholder="np. 4,17"></p>
 <p><label><input type="checkbox" id="gps"> Opóźnienia na żywo (GPS)</label></p>
-<p><label><input type="checkbox" id="displayOn"> Wyświetlacz włączony</label></p>
 <p><label><input type="checkbox" id="nightMode"> Auto-wyłączanie</label>:
  od <input type="time" id="nightStart"> do <input type="time" id="nightEnd"></p>
 <p>Jasność: <input type="range" id="brightness" min="0" max="15"></p>
@@ -37,7 +36,7 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <p><button id="saveWifi">Zapisz Wi-Fi i restartuj</button> <span id="wInfo" class="k"></span></p>
 </details>
 <script>
-let allStops=[],selected=[];
+let allStops=[],selected=[],dispOn=true;
 const $=id=>document.getElementById(id);
 const norm=s=>s.toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 async function fetchConfig(){return (await fetch('/api/config')).json()}
@@ -62,19 +61,18 @@ $('q').oninput=()=>{
   $('results').appendChild(e)});
 };
 function updateDispBtn(on){
- $('displayOn').checked=on;
+ dispOn=on;
  $('toggleDisp').textContent=on?'Wyłącz wyświetlacz':'Włącz wyświetlacz';
  $('toggleDisp').style.background=on?'#444':'#2a6';
 }
 $('toggleDisp').onclick=async()=>{
- const on=!$('displayOn').checked;
+ const on=!dispOn;
  const r=await fetch('/api/display',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})});
  if(r.ok)updateDispBtn(on);
 };
 $('save').onclick=async()=>{
- const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,displayOn:$('displayOn').checked,nightMode:$('nightMode').checked,nightStart:$('nightStart').value,nightEnd:$('nightEnd').value,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
+ const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,displayOn:dispOn,nightMode:$('nightMode').checked,nightStart:$('nightStart').value,nightEnd:$('nightEnd').value,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
  const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- if(r.ok)updateDispBtn(body.displayOn);
  $('info').textContent=r.ok?'Zapisano - tablica pobiera rozkład…':'Błąd zapisu';
 };
 $('saveWifi').onclick=async()=>{
