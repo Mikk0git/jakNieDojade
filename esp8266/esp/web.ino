@@ -26,7 +26,7 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <p>Tylko linie (puste = wszystkie): <input id="lines" placeholder="np. 4,17"></p>
 <p><label><input type="checkbox" id="gps"> Opóźnienia na żywo (GPS)</label></p>
 <p><label><input type="checkbox" id="nightMode"> Auto-wyłączanie</label>:
- od <input type="time" id="nightStart"> do <input type="time" id="nightEnd"></p>
+ od <input id="nightStart" size="5" maxlength="5" placeholder="23:00" style="width:4.5em;text-align:center"> do <input id="nightEnd" size="5" maxlength="5" placeholder="06:00" style="width:4.5em;text-align:center"></p>
 <p>Jasność: <input type="range" id="brightness" min="0" max="15"></p>
 <details><summary class="k">Zaawansowane</summary><p>Adres danych:<br><input id="baseUrl" style="width:100%;box-sizing:border-box"></p></details>
 <p><button id="save">Zapisz</button> <span id="info" class="k"></span></p>
