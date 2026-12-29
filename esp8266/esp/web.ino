@@ -42,7 +42,7 @@ const norm=s=>s.toLowerCase().replace(/ł/g,'l').normalize('NFD').replace(/[\u03
 async function fetchConfig(){return (await fetch('/api/config')).json()}
 function renderStatus(s){
  $('board').textContent=s.message||s.departures.map(o=>o.line.padEnd(4)+o.headsign.slice(0,26).padEnd(27)+o.time).join('\n')||'-';
- $('status').textContent='IP '+s.ip+' · '+s.time+(s.nightQuiet?' · wygaszony harmonogramem':'')+' · rozkład: '+s.data+(s.gps?' · GPS: '+s.gps:'')+' · wolny RAM '+s.heap+' B';
+ $('status').textContent='IP '+s.ip+' · '+s.time+(s.nightQuiet&&!dispOn?' · wygaszony harmonogramem':'')+' · rozkład: '+s.data+(s.gps?' · GPS: '+s.gps:'')+' · wolny RAM '+s.heap+' B';
 }
 function describeStop(id){const s=allStops.find(x=>x.i==id);return s?s.n+(s.c?' ('+s.c+')':'')+' → '+s.k.join(', '):'słupek '+id}
 function renderSelected(){
@@ -87,13 +87,7 @@ $('saveWifi').onclick=async()=>{
  selected=c.stops.slice();renderStatus(c.status);renderSelected();
  try{allStops=await (await fetch(c.baseUrl+'stops.json')).json();renderSelected()}
  catch(e){$('info').textContent='Nie mogę pobrać listy przystanków z '+c.baseUrl}
- setInterval$('saveWifi').onclick=async()=>{
- const ssid=$('wSsid').value.trim();if(!ssid)return;
- $('wInfo').textContent='Zapisywanie i restart…';
- const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,pass:$('wPass').value})});
- $('wInfo').textContent=r.ok?'Zapisano – tablica restartuje się…':'Błąd zapisu';
-};
-(async()=>{try{renderStatus((await fetchConfig()).status)}catch(e){}},10000);
+ setInterval(async()=>{try{const c=await fetchConfig();updateDispBtn(c.displayOn!==false);renderStatus(c.status)}catch(e){}},10000);
 })();
 </script></body></html>)HTML";
 
@@ -142,6 +136,9 @@ void handlePostConfig() {
   }
   configFromJson(d);
   saveConfig();
+  lastNightQuiet = -1;
+  lastScheduleCheckMs = 0;
+  syncDisplaySchedule();
   applyDisplayPower();
   needDownload = true;
   etaCount = vehicleCount = candidateCount = 0;

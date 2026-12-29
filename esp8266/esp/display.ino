@@ -19,7 +19,7 @@ void drawText(const char* s, int x, int clipStart, int clipEnd) {
   }
 }
 
-bool displayWasOn = true;
+int8_t lastNightQuiet = -1;
 unsigned long lastScheduleCheckMs = 0;
 
 bool isNightQuiet(time_t now) {
@@ -32,13 +32,11 @@ bool isNightQuiet(time_t now) {
 }
 
 bool isDisplayActive() {
-  return apMode || (cfg.displayOn && !isNightQuiet(time(nullptr)));
+  return apMode || cfg.displayOn;
 }
 
 void applyDisplayPower() {
-  bool active = isDisplayActive();
-  displayWasOn = active;
-  if (!active) {
+  if (!isDisplayActive()) {
     mx.clear();
     mx.update();
     mx.control(MD_MAX72XX::SHUTDOWN, MD_MAX72XX::ON);
@@ -49,10 +47,29 @@ void applyDisplayPower() {
   }
 }
 
+// Schedule only acts on transitions (start/end of quiet window) and initial NTP sync,
+// so manual button presses always take priority until the next scheduled transition.
 void syncDisplaySchedule() {
   if (millis() - lastScheduleCheckMs < 5000) return;
   lastScheduleCheckMs = millis();
-  if (isDisplayActive() != displayWasOn) applyDisplayPower();
+  if (!cfg.nightMode) {
+    lastNightQuiet = -1;
+    return;
+  }
+  time_t now = time(nullptr);
+  if (now < 1700000000) return;
+  int8_t quiet = isNightQuiet(now) ? 1 : 0;
+  if (lastNightQuiet == -1) {
+    lastNightQuiet = quiet;
+    if (quiet && cfg.displayOn) {
+      cfg.displayOn = false;
+      applyDisplayPower();
+    }
+  } else if (quiet != lastNightQuiet) {
+    lastNightQuiet = quiet;
+    cfg.displayOn = !quiet;
+    applyDisplayPower();
+  }
 }
 
 void renderFrame() {
