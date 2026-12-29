@@ -148,6 +148,7 @@ void startApPortal() {
 
   char msg[64];
   snprintf(msg, sizeof(msg), "WiFi: %s (%s)", AP_SSID, ip.toString().c_str());
+  applyDisplayPower();
   showMessage(msg);
 }
 

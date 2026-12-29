@@ -29,6 +29,7 @@ struct Config {
   uint8_t stopCount;
   char lines[64];          // optional line filter e.g. "4,17,A"; empty = all lines
   bool gps;
+  bool displayOn;
   uint8_t brightness;      // 0..15
   char baseUrl[100];
 };

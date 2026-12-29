@@ -3,6 +3,7 @@
 void setDefaultConfig() {
   memset(&cfg, 0, sizeof(cfg));
   cfg.gps = true;
+  cfg.displayOn = true;
   cfg.brightness = 1;
   strlcpy(cfg.baseUrl, DEFAULT_BASE_URL, sizeof(cfg.baseUrl));
 }
@@ -21,6 +22,7 @@ void configFromJson(JsonDocument& d) {
   const char* lines = d["lines"].is<const char*>() ? d["lines"].as<const char*>() : (d["linie"] | "");
   strlcpy(cfg.lines, lines, sizeof(cfg.lines));
   cfg.gps = d["gps"] | true;
+  cfg.displayOn = d["displayOn"].is<bool>() ? d["displayOn"].as<bool>() : true;
   int bright = d["brightness"].is<int>() ? (int)d["brightness"] : (int)(d["jasnosc"] | 1);
   cfg.brightness = constrain(bright, 0, 15);
   const char* base = d["baseUrl"].is<const char*>() ? d["baseUrl"].as<const char*>()
@@ -36,6 +38,7 @@ void configToJson(JsonDocument& d) {
   for (int i = 0; i < cfg.stopCount; i++) a.add(cfg.stops[i]);
   d["lines"] = cfg.lines;
   d["gps"] = cfg.gps;
+  d["displayOn"] = cfg.displayOn;
   d["brightness"] = cfg.brightness;
   d["baseUrl"] = cfg.baseUrl;
 }

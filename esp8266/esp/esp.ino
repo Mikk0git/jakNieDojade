@@ -68,7 +68,7 @@ void setup() {
   mx.control(MD_MAX72XX::UPDATE, MD_MAX72XX::OFF);
   LittleFS.begin();
   loadConfig();
-  mx.control(MD_MAX72XX::INTENSITY, cfg.brightness);
+  applyDisplayPower();
 
   if (!connectWifi()) return;
 

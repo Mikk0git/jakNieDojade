@@ -19,7 +19,20 @@ void drawText(const char* s, int x, int clipStart, int clipEnd) {
   }
 }
 
+void applyDisplayPower() {
+  if (!cfg.displayOn && !apMode) {
+    mx.clear();
+    mx.update();
+    mx.control(MD_MAX72XX::SHUTDOWN, MD_MAX72XX::ON);
+  } else {
+    mx.control(MD_MAX72XX::SHUTDOWN, MD_MAX72XX::OFF);
+    mx.control(MD_MAX72XX::INTENSITY, cfg.brightness);
+    renderFrame();
+  }
+}
+
 void renderFrame() {
+  if (!cfg.displayOn && !apMode) return;
   mx.clear();
   if (message[0]) {
     drawText(message, -scrollOffset, 0, SCREEN_WIDTH);

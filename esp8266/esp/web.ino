@@ -17,6 +17,7 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <h2>Tablica MPK</h2>
 <pre id="board">...</pre>
 <div id="status" class="k"></div>
+<p><button id="toggleDisp" style="background:#444">Wyłącz wyświetlacz</button></p>
 <h3>Wybrane słupki (max 8)</h3>
 <div id="selected"></div>
 <p><input id="q" placeholder="Szukaj przystanku, np. Reja" style="width:100%;box-sizing:border-box"></p>
@@ -24,6 +25,7 @@ pre{background:#000;color:#f80;padding:8px;overflow:auto}
 <h3>Ustawienia</h3>
 <p>Tylko linie (puste = wszystkie): <input id="lines" placeholder="np. 4,17"></p>
 <p><label><input type="checkbox" id="gps"> Opóźnienia na żywo (GPS)</label></p>
+<p><label><input type="checkbox" id="displayOn"> Wyświetlacz włączony</label></p>
 <p>Jasność: <input type="range" id="brightness" min="0" max="15"></p>
 <details><summary class="k">Zaawansowane</summary><p>Adres danych:<br><input id="baseUrl" style="width:100%;box-sizing:border-box"></p></details>
 <p><button id="save">Zapisz</button> <span id="info" class="k"></span></p>
@@ -57,9 +59,20 @@ $('q').oninput=()=>{
   e.onclick=()=>{if(!selected.includes(s.i)&&selected.length<8){selected.push(s.i);renderSelected()}};
   $('results').appendChild(e)});
 };
+function updateDispBtn(on){
+ $('displayOn').checked=on;
+ $('toggleDisp').textContent=on?'Wyłącz wyświetlacz':'Włącz wyświetlacz';
+ $('toggleDisp').style.background=on?'#444':'#2a6';
+}
+$('toggleDisp').onclick=async()=>{
+ const on=!$('displayOn').checked;
+ const r=await fetch('/api/display',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})});
+ if(r.ok)updateDispBtn(on);
+};
 $('save').onclick=async()=>{
- const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
+ const body={stops:selected,lines:$('lines').value,gps:$('gps').checked,displayOn:$('displayOn').checked,brightness:+$('brightness').value,baseUrl:$('baseUrl').value};
  const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(r.ok)updateDispBtn(body.displayOn);
  $('info').textContent=r.ok?'Zapisano - tablica pobiera rozkład…':'Błąd zapisu';
 };
 $('saveWifi').onclick=async()=>{
@@ -70,7 +83,7 @@ $('saveWifi').onclick=async()=>{
 };
 (async()=>{
  const c=await fetchConfig();
- $('lines').value=c.lines;$('gps').checked=c.gps;$('brightness').value=c.brightness;$('baseUrl').value=c.baseUrl;
+ $('lines').value=c.lines;$('gps').checked=c.gps;updateDispBtn(c.displayOn!==false);$('brightness').value=c.brightness;$('baseUrl').value=c.baseUrl;
  selected=c.stops.slice();renderStatus(c.status);renderSelected();
  try{allStops=await (await fetch(c.baseUrl+'stops.json')).json();renderSelected()}
  catch(e){$('info').textContent='Nie mogę pobrać listy przystanków z '+c.baseUrl}
@@ -88,6 +101,7 @@ void startWebServer() {
   webServer.on("/", HTTP_GET, []() { webServer.send_P(200, "text/html; charset=utf-8", WEB_PAGE); });
   webServer.on("/api/config", HTTP_GET, handleGetConfig);
   webServer.on("/api/config", HTTP_POST, handlePostConfig);
+  webServer.on("/api/display", HTTP_POST, handleDisplayToggle);
   webServer.on("/api/wifi", HTTP_POST, handleWifiSave);
   webServer.begin();
 }
@@ -127,9 +141,22 @@ void handlePostConfig() {
   }
   configFromJson(d);
   saveConfig();
-  mx.control(MD_MAX72XX::INTENSITY, cfg.brightness);
+  applyDisplayPower();
   needDownload = true;
   etaCount = vehicleCount = candidateCount = 0;
   webServer.send(200, "application/json", "{\"ok\":true}");
   refreshNow = true;
+}
+
+void handleDisplayToggle() {
+  JsonDocument d;
+  if (deserializeJson(d, webServer.arg("plain"))) {
+    webServer.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  cfg.displayOn = d["on"] | false;
+  saveConfig();
+  applyDisplayPower();
+  webServer.send(200, "application/json", cfg.displayOn ? "{\"ok\":true,\"displayOn\":true}"
+                                                        : "{\"ok\":true,\"displayOn\":false}");
 }
